@@ -4,75 +4,10 @@
 
 Every command below runs from the **workshop root** (`~/pias-mlops`), except the SSH command on your laptop. Keep the two-setup-terminal roles clear.
 
-## Step 0 — One-copy MLflow installation (workshop root)
 
-```bash
-# STEP 1 — Create and activate the workshop environment
-cd ~/pias-mlops
-[ -d .venv11 ] || python3.11 -m venv .venv11
-source .venv11/bin/activate
-python -m pip install --upgrade pip
 
-# STEP 2 — Install only this lab's requirements
-python -m pip install -r 2_mlflow_lab/requirements-base.txt
-python -m pip install -r 2_mlflow_lab/requirements-mlflow.txt
 
-# STEP 3 — Verify and select the shared SQLite-backed MLflow server
-python --version
-mlflow --version
-export MLFLOW_TRACKING_URI=http://127.0.0.1:5000
-```
-
-Install once. For new terminals, activate `.venv11` again. Start the Tracking Server in **Terminal A** below; keep it running while **Terminal B** executes the pipeline.
-
-## Step 1 — Start the MLflow server (Terminal A)
-
-MLflow can also write directly to SQLite without a server, but this workshop deliberately uses one HTTP Tracking Server so everyone can see Runs and Models in a browser. New MLflow releases no longer recommend the old `file:///.../mlruns` tracking backend. Use SQLite instead.
-
-In Guided, create `2_mlflow_lab/code/start_mlflow_server.sh`. In Ready, run the existing file. Its complete code is:
-
-```bash
-#!/usr/bin/env bash
-# Start one local MLflow Tracking Server for the whole Basic MLflow Lab.
-set -euo pipefail
-cd "$(dirname "$0")/../.."
-mkdir -p 2_mlflow_lab/artifacts
-if ! python -c "import mlflow" >/dev/null 2>&1; then
-  echo "Activate .venv11 and run: python -m pip install -r 2_mlflow_lab/requirements-mlflow.txt" >&2
-  exit 1
-fi
-exec python -m mlflow server \
-  --backend-store-uri "sqlite:///$(pwd)/2_mlflow_lab/mlflow.db" \
-  --artifacts-destination "$(pwd)/2_mlflow_lab/artifacts" \
-  --host 0.0.0.0 --port 5000
-```
-
-In the first code-server terminal:
-
-```bash
-source .venv11/bin/activate
-bash 2_mlflow_lab/code/start_mlflow_server.sh
-```
-
-**Leave Terminal A running** during the lab. `Ctrl+C` stops the server. To check it from a new terminal:
-
-```bash
-curl -fsS http://127.0.0.1:5000/health
-```
-
-If port 5000 is already in use, inspect it with `sudo ss -ltnp | grep ':5000'` before starting another server. **Do not start a second MLflow server for M05.**
-
-## Step 2 — Open MLflow UI
-
-For direct temporary lab access, allow TCP/5000 from your own IP only and open `http://YOUR_EC2_PUBLIC_IP:5000`. MLflow is not authenticated in this lab. Prefer the following SSH tunnel from your laptop:
-
-```bash
-ssh -i aws-key.pem -L 5000:127.0.0.1:5000 ec2-user@YOUR_EC2_PUBLIC_IP
-```
-
-Open `http://localhost:5000`. The training scripts connect to `http://127.0.0.1:5000` on EC2; this is the same server as the UI.
-
-## Step 3 — Build the four Python files
+## Step 1 — Build the four Python files
 
 In **Guided**, create each file in `2_mlflow_lab/code/` and append the blocks in order. The solution files match the Markdown. In **Ready**, inspect the already-written scripts and run them.
 
@@ -267,11 +202,3 @@ Continue to [`FEATURE_LABS.md`](FEATURE_LABS.md): M01–M05 use the **same runni
 - What is the difference between a model file, MLflow Model Signature, and Registered Model Version?
 - Why does `mlflow.set_tracking_uri()` point to port 5000 instead of `mlruns/`?
 
-## Troubleshooting
-
-- **`filesystem tracking backend ... maintenance mode`**: remove the old `file:///.../mlruns` URI and start the SQLite-backed server; `unset MLFLOW_TRACKING_URI` or set it to `http://127.0.0.1:5000`.
-- **`Connection refused`**: start the MLflow server in Terminal A, confirm `curl -fsS http://127.0.0.1:5000/health`.
-- **`ModuleNotFoundError`**: activate `.venv11` and install the lab requirements.
-- **`Model logged without a signature`**: ensure `train.py` logs an `input_example` and `signature`.
-- **Integer missing-value warning**: see note in Step 4; do not suppress warnings blindly.
-- **`Address already in use`**: check `sudo ss -ltnp | grep ':5000'`.
