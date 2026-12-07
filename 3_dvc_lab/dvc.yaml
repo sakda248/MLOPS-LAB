@@ -1,0 +1,26 @@
+stages:
+  preprocess:
+    cmd: python code/preprocess.py
+    deps:
+      - code/preprocess.py
+      - data/raw/data.csv
+    outs:
+      - output/train.csv
+      - output/test.csv
+  train:
+    cmd: python code/train.py
+    deps:
+      - code/train.py
+      - output/train.csv
+    params:
+      - train.algorithm
+    outs:
+      - output/model.joblib
+  evaluate:
+    cmd: python code/evaluate.py
+    deps:
+      - code/evaluate.py
+      - output/model.joblib
+      - output/test.csv
+    metrics:
+      - output/metrics.json

@@ -1,0 +1,8 @@
+preprocess:
+  test_size: 0.25
+  random_state: 42
+
+train:
+  n_estimators: 50
+  max_depth: 5
+  random_state: 42

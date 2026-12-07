@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.dvc/config.local
+.env
+mlruns/
+.DS_Store
+
+# Generated DVC pipeline outputs: keep the bytes out of Git
+/data/processed/train.csv
+/data/processed/test.csv
+/models/churn_model.joblib
+/reports/run.json
+/reports/metrics.json
+
+.venv11/
+mlflow.db
