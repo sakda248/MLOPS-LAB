@@ -31,7 +31,55 @@ B03 is **not** the same local MLflow server as B01. It uses a new DagsHub reposi
 
 Copy the **Step 3** environment-variable commands into the terminal in which you run `src/train.py` or `dvc repro`; exported variables do not automatically transfer to newly opened terminals.
 
-## Step 0 — Open this folder as a separate project
+## Step 0 — Check and start code-server after EC2 startup
+
+Complete S00 once before using this step. After starting or rebooting your EC2 instance, wait for the instance to be running and connect via SSH as `ec2-user`. Run the following on the **EC2 SSH terminal**, not on your laptop. The original S00 installer uses the systemd service `pias-code-server`.
+
+### 0.1 — Check the code-server password
+
+```bash
+# Show the saved password (private terminal only)
+grep '^password:' ~/.config/code-server/config.yaml
+```
+
+Use the value after `password:` to sign in to code-server. Do not share the password, paste it into Git, or display it during screen sharing. If the configuration is missing, complete S00 first; do not rerun the installer just to retrieve the existing password.
+
+### 0.2 — Start code-server if it is not running
+
+```bash
+# Check service status
+sudo systemctl status pias-code-server --no-pager
+
+# Enable automatic startup on OS boot and start now if needed
+sudo systemctl enable --now pias-code-server
+
+# Verify service and listening port
+systemctl is-enabled pias-code-server
+systemctl is-active pias-code-server
+sudo ss -ltnp | grep ':8080'
+```
+
+Expected: `enabled`, `active`, and a listener on port 8080 (normally `127.0.0.1:8080` in S00). If already running, `enable --now` does not restart it.
+
+If startup fails, inspect the service logs:
+
+```bash
+sudo journalctl -u pias-code-server -n 50 --no-pager
+```
+
+If the service is not found, complete the original S00 setup. Do not start a second code-server process on the same port.
+
+### 0.3 — Open code-server from your laptop
+
+Run on your **laptop**, using the current EC2 public IP and your SSH key (the public IP may change after an EC2 stop/start):
+
+```bash
+ssh -i aws-key.pem -L 8080:127.0.0.1:8080 ec2-user@YOUR_EC2_PUBLIC_IP
+```
+
+Keep the SSH tunnel open. Browse to `http://localhost:8080` and enter the password from Step 0.1. Do not expose port 8080 directly to the public Internet. If the instructor provides an approved HTTPS URL instead, use that URL.
+
+### 0.4 — Open this folder as a separate project
 
 From the workshop root:
 
