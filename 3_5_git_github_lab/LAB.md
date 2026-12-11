@@ -35,8 +35,8 @@ Open code-server using the access method established in S00 (SSH tunnel if bound
 
 ```bash
 git --version
-mkdir -p ~/git-github-practice
-cd ~/git-github-practice
+mkdir -p ~/home/ec2-user/pias-mlops/git-github-practice
+cd ~/home/ec2-user/pias-mlops/git-github-practice
 git init -b main
 # Replace these example values with your own identity
 git config --local user.name "Student Name"
