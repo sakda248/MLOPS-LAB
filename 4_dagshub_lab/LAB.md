@@ -488,6 +488,28 @@ git push -u origin main
 
 Git stores Python code, `dvc.yaml`, `dvc.lock`, and DVC pointer files; DVC stores dataset/model bytes. Do not commit `mlruns/`, `.venv/`, or authentication files.
 
+### Optional — Push without repeated username/token prompts (EC2 / code-server)
+
+If `git push` hangs or opens a hidden authentication prompt, press `Ctrl+C`. Use this alternative to the normal Git push commands in Steps 9 and 10. It reuses the username and access token already configured in Step 3; it does not bypass DagsHub authentication or repository permissions.
+
+```bash
+# Run in the same terminal as Step 3.
+# If needed, restore credentials without displaying the token.
+export MLFLOW_TRACKING_USERNAME="$DAGSHUB_USER"
+if [ -z "${MLFLOW_TRACKING_PASSWORD:-}" ]; then
+  read -rsp "DagsHub access token: " MLFLOW_TRACKING_PASSWORD; echo
+fi
+export MLFLOW_TRACKING_PASSWORD
+
+# Use an in-memory credential helper for this command only.
+GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= SSH_ASKPASS= \
+  git -c core.askPass= -c credential.helper= \
+  -c 'credential.helper=!f() { if [ "$1" = get ]; then printf "username=%s\npassword=%s\n" "$MLFLOW_TRACKING_USERNAME" "$MLFLOW_TRACKING_PASSWORD"; fi; }; f' \
+  push -u origin main
+```
+
+First verify that `git remote get-url origin` points to your intended DagsHub repository over HTTPS and that the username/token variables are set. Never use this helper with an untrusted remote. For Step 10, reuse the same command (or omit `-u` after upstream tracking is established). No token is placed in the remote URL, written to Git configuration, or saved by the helper. If authentication fails, check the repository name and token permissions, or rerun Step 3. The token remains in the shell environment until unset or the shell exits.
+
 ## Step 10 — Change the data or model, then observe versioning
 
 Change `train.n_estimators` in `params.yaml` from `50` to `100` and run:
