@@ -88,10 +88,11 @@ Expected: one local commit. `git add` selects content; `git commit` saves a snap
 Replace the username with your actual GitHub login. Keep the repo name consistent.
 
 ```bash
-export GH_USER="YOUR_GITHUB_USERNAME"
-export GH_REPO="mlops-git-basic"
-GIT_URL="https://github.com/${GH_USER}/${GH_REPO}.git"
-git remote add origin "$GIT_URL"
+export GITHUB_USER="sakda248"
+export GITHUB_REPO="mlops-git-basic"
+
+git remote set-url origin "https://github.com/${GITHUB_USER}/${GITHUB_REPO}.git"
+
 git remote -v
 # Avoid code-server askpass popups
 unset GIT_ASKPASS SSH_ASKPASS
