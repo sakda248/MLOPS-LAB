@@ -29,9 +29,14 @@ with mlflow.start_run(run_name=f"forest_{params['n_estimators']}") as run:
         test, name="churn_testing", targets="outcome",
         source="data/processed/test.csv"), context="testing")
     registry = "PIAS_CustomerChurnClassifier" if os.getenv("REGISTER_MODEL") == "1" else None
+    # Only trust the specific tree type in this locally trained model.
+    from inspect import signature
+    model_log_options = {}
+    if "skops_trusted_types" in signature(mlflow.sklearn.log_model).parameters:
+        model_log_options["skops_trusted_types"] = ["sklearn.tree._tree.Tree"]
     mlflow.sklearn.log_model(
         sk_model=model, name="model", input_example=X.head(2),
-        registered_model_name=registry)
+        registered_model_name=registry, **model_log_options)
     Path("models").mkdir(exist_ok=True)
     joblib.dump(model, "models/churn_model.joblib")
     Path("reports").mkdir(exist_ok=True)

@@ -86,7 +86,7 @@ dvc add data/raw/customer_churn.csv
 
 ```bash
 export DAGSHUB_USER="YOUR_USERNAME"
-export DAGSHUB_REPO="PIAS-Churn-Lab"
+export DAGSHUB_REPO="YOUR_EXACT_REPOSITORY_NAME"
 export MLFLOW_TRACKING_URI="https://dagshub.com/${DAGSHUB_USER}/${DAGSHUB_REPO}.mlflow"
 export MLFLOW_TRACKING_USERNAME="$DAGSHUB_USER"
 read -rsp "DagsHub access token: " DAGSHUB_TOKEN; echo
@@ -98,7 +98,7 @@ Each student should use **their own** token with the appropriate write permissio
 Configure the DVC S3-compatible remote using the repository's **Remote → Data → DVC** instructions:
 
 ```bash
-dvc remote add -d storage s3://dvc
+dvc remote add -d -f storage s3://dvc
 dvc remote modify storage endpointurl "https://dagshub.com/${DAGSHUB_USER}/${DAGSHUB_REPO}.s3"
 dvc remote modify --local storage access_key_id "$DAGSHUB_TOKEN"
 dvc remote modify --local storage secret_access_key "$DAGSHUB_TOKEN"
@@ -109,7 +109,8 @@ dvc remote modify --local storage secret_access_key "$DAGSHUB_TOKEN"
 Connect the Git remote (the DagsHub repository must already exist):
 
 ```bash
-git remote add origin "https://dagshub.com/${DAGSHUB_USER}/${DAGSHUB_REPO}.git"
+git remote set-url origin "https://dagshub.com/${DAGSHUB_USER}/${DAGSHUB_REPO}.git" 2>/dev/null \
+  || git remote add origin "https://dagshub.com/${DAGSHUB_USER}/${DAGSHUB_REPO}.git"
 ```
 
 Git HTTPS push may separately request username and token; Git credentials are not automatically shared with MLflow.
@@ -192,9 +193,14 @@ with mlflow.start_run(run_name=f"forest_{params['n_estimators']}") as run:
         test, name="churn_testing", targets="outcome",
         source="data/processed/test.csv"), context="testing")
     registry = "PIAS_CustomerChurnClassifier" if os.getenv("REGISTER_MODEL") == "1" else None
+    # Only trust the specific tree type in this locally trained model.
+    from inspect import signature
+    model_log_options = {}
+    if "skops_trusted_types" in signature(mlflow.sklearn.log_model).parameters:
+        model_log_options["skops_trusted_types"] = ["sklearn.tree._tree.Tree"]
     mlflow.sklearn.log_model(
         sk_model=model, name="model", input_example=X.head(2),
-        registered_model_name=registry)
+        registered_model_name=registry, **model_log_options)
     Path("models").mkdir(exist_ok=True)
     joblib.dump(model, "models/churn_model.joblib")
     Path("reports").mkdir(exist_ok=True)
@@ -538,6 +544,123 @@ For a real data revision, update `data/raw/customer_churn.csv`, run `dvc add dat
 | DagsHub returns 401/403 | Token/permissions or run update | Verify collaborator permissions; `evaluate.py` uses `MlflowClient.log_metric()` |
 | `pip install` takes long | Dependency backtracking | Install base, MLflow, and DVC requirements separately |
 | Registered Model Datasets blank | Missing dataset inputs or UI limitation | Check Source Run → Datasets; the script logs both inputs |
+
+## Appendix — Troubleshooting from the actual workshop run
+
+Run commands from `4_dagshub_lab/` with `.venv11` activated. Fix the failing layer only; do not reinstall everything or delete the repository.
+
+### T01 — MLflow HTTP 404 (experiments/search or get-by-name)
+
+A wrong repository name (in the instructor run, `MyReo` instead of `MyRepo`) caused both APIs to return 404. A private repository without permission may also return 404. Copy the exact repository name and owner from DagsHub and rerun Step 3. Check token permissions if the name is correct.
+
+```bash
+echo "$MLFLOW_TRACKING_URI"
+curl -sS --connect-timeout 10 --max-time 30 \
+  -u "$MLFLOW_TRACKING_USERNAME:$MLFLOW_TRACKING_PASSWORD" \
+  -H 'Content-Type: application/json' \
+  -d '{"max_results":10}' \
+  "$MLFLOW_TRACKING_URI/api/2.0/mlflow/experiments/search" \
+  -w '\nHTTP Status: %{http_code}\n'
+python src/check_connection.py
+```
+
+Expected: HTTP 200 and no Python exception. 401/403 suggests authentication or permission problems; 404 suggests repository, access or endpoint problems. Do not share credentials or verbose HTTP traces.
+
+### T02 — Random Forest skops serialization fails
+
+Error: `UntrustedTypesFoundException: ['sklearn.tree._tree.Tree']` during `mlflow.sklearn.log_model()`. The updated `src/train.py` and Step 4.2 explicitly allow this one type when the installed MLflow API supports it. This is appropriate only for the model trained locally by this lab; never blindly trust types from external model files. Older MLflow releases without that argument retain their existing serialization behavior.
+
+```bash
+grep -A 10 'model_log_options =' src/train.py
+python -c 'import mlflow; print(mlflow.__version__)'
+dvc repro
+dvc metrics show
+```
+
+Expected: training and evaluation finish, with `models/churn_model.joblib` and `reports/metrics.json` created. A previous failed run may remain visible in MLflow.
+
+### T03 — MLflow dataset-source and integer-schema warnings
+
+`LocalArtifactDatasetSource` ambiguity and `Inferred schema contains integer column(s)` are warnings, not the cause of the observed failed run. The lab uses local CSV inputs and complete numeric records. In production, explicitly define the data source and missing-value policy, use realistic signature samples, and ensure inference input matches the model schema. Do not suppress all warnings.
+
+### T04 — DVC push: ListObjectsV2 HTTP 404
+
+DVC has a separate S3-compatible endpoint. Correcting the MLflow URI does not correct DVC. Inspect the remote name and endpoint, then rerun Step 3 with the exact repository and correct token.
+
+```bash
+dvc remote list
+dvc config core.remote
+dvc config remote.storage.endpointurl
+# After correcting Step 3:
+dvc push -r storage
+dvc status -c -r storage
+```
+
+Expected endpoint: `https://dagshub.com/OWNER/REPOSITORY.s3`; remote URL: `s3://dvc`. The same DagsHub token is used for both S3 credential fields, stored only with `--local`. No retraining is needed. If using another remote name, substitute it for `storage`.
+
+### T05 — Git push: repository not found
+
+The instructor's local commit succeeded but Git still pointed at the misspelled repository. Rerun Step 3 or correct only Git:
+
+```bash
+git remote set-url origin "https://dagshub.com/${DAGSHUB_USER}/${DAGSHUB_REPO}.git"
+git remote -v
+git push -u origin main
+```
+
+Expected: push succeeds; no need to commit again. If the remote already contains an initial commit, inspect its history and merge deliberately (`git pull --no-rebase --allow-unrelated-histories origin main` for independently initialized histories); resolve conflicts before pushing. Do not force-push.
+
+### T06 — Git push hangs in EC2 / code-server
+
+Press Ctrl+C. Git may be waiting for a hidden credential prompt. Use the optional non-interactive command in Step 9, or restore interactive terminal authentication:
+
+```bash
+unset GIT_ASKPASS SSH_ASKPASS VSCODE_GIT_ASKPASS_NODE VSCODE_GIT_ASKPASS_MAIN VSCODE_GIT_IPC_HANDLE
+export GIT_TERMINAL_PROMPT=1
+git -c credential.helper= -c core.askPass= push -u origin main
+```
+
+Enter your DagsHub username and token when prompted. If it still hangs, check network connectivity:
+
+```bash
+curl -I --connect-timeout 10 --max-time 20 https://dagshub.com
+git -c credential.helper= -c core.askPass= ls-remote origin
+```
+
+Expected: HTTPS responds and Git lists refs (an empty repository may have no refs). The optional Step 9 helper bypasses prompts, not authentication.
+
+### T07 — Git tracks DVC-generated outputs
+
+```bash
+python src/check_git_dvc_outputs.py
+# Review the reported paths before applying the fix.
+python src/check_git_dvc_outputs.py --fix
+dvc repro
+```
+
+Expected: no Git-tracked DVC outputs. Do not manually `dvc add` files generated by pipeline stages.
+
+### T08 — DVC skips unchanged stages or dvc dag shows (END)
+
+Skipping is normal when dependencies, parameters and outputs are unchanged. Change `params.yaml` for the next experiment. Use `dvc repro -f` only when intentionally forcing execution. At `(END)`, press `q` to exit the pager; alternatively:
+
+```bash
+PAGER=cat dvc dag
+dvc status
+```
+
+### Final verification
+
+```bash
+python src/check_connection.py
+dvc metrics show
+dvc status
+dvc push -r storage
+dvc status -c -r storage
+git status
+```
+
+Inspect the staged files before committing, particularly notes and configuration files. Never commit `.dvc/config.local`, access tokens or passwords. If a token was committed, revoke and replace it. After a successful Git push, confirm source files in DagsHub, DVC objects in remote storage and completed runs in MLflow. The instructor observed accuracy 0.6556 and F1 0.4918 for one run; these are examples, not required scores.
 
 ## Reflection questions
 
