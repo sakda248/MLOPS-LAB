@@ -1,6 +1,6 @@
 # Lab 3.5 — Git & GitHub Foundation
 
-**Duration:** 45–60 minutes | **Environment:** Amazon Linux 2023 / EC2 / code-server
+**Duration:** 55–65 minutes | **Environment:** Amazon Linux 2023 / EC2 / code-server
 
 **Goal:** Understand code versioning and remote collaboration before Lab 4 (DagsHub). No Python dependencies, MLflow or DVC are required here. This is a separate practice repository; do not initialize Git inside the Lab 3 or Lab 4 repository for this exercise.
 
@@ -31,17 +31,54 @@ sudo journalctl -u pias-code-server -n 50 --no-pager
 
 Open code-server using the access method established in S00 (SSH tunnel if bound to localhost). Use its terminal for the rest of this lab.
 
+## Step 0.5 — Environment variables foundation (10 min)
+
+A shell variable stores a value in Bash. `export` marks it for inheritance by programs started from that shell, such as Git, Python and MLflow. Exported values are session configuration, not permanent Git settings.
+
+```bash
+unset LAB_PROJECT
+LAB_PROJECT="customer-churn"
+bash -c 'echo "Child before export: ${LAB_PROJECT:-not set}"'
+export LAB_PROJECT
+bash -c 'echo "Child after export: $LAB_PROJECT"'
+echo "$LAB_PROJECT"
+export LAB_PROJECT="customer-churn-v2"
+printenv LAB_PROJECT
+unset LAB_PROJECT
+```
+
+Expected: `not set`, then `customer-churn`, then the updated value. Use `unset` to remove a variable.
+
+| Command | Meaning |
+|---|---|
+| `export NAME=value` | Set and export a variable |
+| `echo "$NAME"` | Display a non-secret value |
+| `printenv NAME` | Display one exported value |
+| `export -p` | List exported shell variables and values |
+| `printenv` or `env` | List the process environment |
+| `compgen -e` | List exported names only (Bash) |
+| `unset NAME` | Remove a variable |
+| `pwd` / `echo "$HOME"` | Current directory / home directory |
+
+Use `compgen -e | sort` to list exported names safely. `printenv`, `env` and `export -p` may reveal passwords or tokens: never share their unfiltered output. For this lab, `compgen -e | grep '^GH_'` checks credential variable names without revealing values.
+
+Variables and functions normally disappear when the shell closes; a new terminal or reboot requires setup again. Child processes inherit exported variables, but unrelated shells do not automatically receive later changes. Do not save tokens in `.bashrc`, source files, Git URLs or command history. `export GH_TOKEN` alone does not tell Git to use that token; the helper in Step 4 does that.
+
 ## Step 1 — Create a local project (5 min)
 
 ```bash
 git --version
 mkdir -p ~/pias-mlops/git-github-practice
 cd ~/pias-mlops/git-github-practice
+pwd
 git init -b main
+git status
 # Replace these example values with your own identity
 git config --local user.name "Student Name"
 git config --local user.email "YOUR_GITHUB_EMAIL"
 ```
+
+Expected path: `/home/ec2-user/pias-mlops/git-github-practice`. The tilde `~` already means `$HOME` (`/home/ec2-user`); do not append `/home/ec2-user` again. If you previously created the project under the duplicated path, locate its existing `.git` directory and preserve its commits rather than initializing another repository.
 
 Use your GitHub verified email or GitHub-provided noreply address. Git author identity is not GitHub authentication. If Git is not installed: `sudo dnf install -y git`.
 
@@ -85,93 +122,118 @@ Expected: one local commit. `git add` selects content; `git commit` saves a snap
 
 ## Step 4 — Connect and push (5 min)
 
-Replace the username with your actual GitHub login. Keep the repo name consistent.
+Run in the practice repository. Use your actual GitHub login and exact repository name. This lab uses `GH_USER`, `GH_REPO` and `GH_TOKEN` consistently.
 
 ```bash
-export GITHUB_USER="sakda248"
-export GITHUB_REPO="mlops-git-basic"
-
-git remote set-url origin "https://github.com/${GITHUB_USER}/${GITHUB_REPO}.git"
-
+cd ~/pias-mlops/git-github-practice && pwd && git status
+read -rp 'GitHub username: ' GH_USER
+export GH_USER
+export GH_REPO="mlops-git-basic"
+GIT_URL="https://github.com/${GH_USER}/${GH_REPO}.git"
+if git remote get-url origin >/dev/null 2>&1; then
+  git remote set-url origin "$GIT_URL"
+else
+  git remote add origin "$GIT_URL"
+fi
 git remote -v
-# Avoid code-server askpass popups
-unset GIT_ASKPASS SSH_ASKPASS
-export GIT_TERMINAL_PROMPT=1
-git -c core.askPass= -c credential.helper= push -u origin main
 ```
 
-Enter your GitHub username and token at the prompts. Password input is invisible. Refresh GitHub and verify the three files and commit. If origin already exists, use `git remote set-url origin "$GIT_URL"` instead of `git remote add`.
+Stop if `cd` or `git status` fails. Verify the URL contains your real login, not a placeholder. Git author identity (`git config user.name`) is separate from authentication.
 
-### Optional — No repeated username/token prompts
+### Option A — Session-only authentication (recommended for this lab)
 
-For this training session only, read the token into a temporary environment variable and use a command-scoped credential helper. This bypasses prompts, not authentication. Use only with the GitHub remote verified above; never use it against an unknown host.
+Enter your GitHub PAT once. The following Bash function provides credentials only to GitHub HTTPS requests. It does not store the token in the remote URL or Git configuration, and does not bypass GitHub authentication.
 
 ```bash
 read -rsp 'GitHub token: ' GH_TOKEN; echo
 export GH_TOKEN
-# Define a session-only function scoped to github.com
 ghgit() {
+  if [ -z "${GH_USER:-}" ] || [ -z "${GH_TOKEN:-}" ]; then
+    echo 'Set GH_USER and GH_TOKEN first.' >&2
+    return 1
+  fi
   GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= SSH_ASKPASS= \
   git -c core.askPass= -c credential.helper= \
-  -c 'credential.helper=!f() { if [ "$1" = get ]; then host=""; while IFS= read -r line && [ -n "$line" ]; do case "$line" in host=*) host=${line#host=};; esac; done; if [ "$host" = github.com ]; then printf "username=%s\npassword=%s\n" "$GH_USER" "$GH_TOKEN"; fi; fi; }; f' "$@"
+  -c 'credential.helper=!f() { if [ "$1" = get ]; then host=""; protocol=""; while IFS= read -r line && [ -n "$line" ]; do case "$line" in host=*) host=${line#host=};; protocol=*) protocol=${line#protocol=};; esac; done; if [ "$host" = github.com ] && [ "$protocol" = https ]; then printf "username=%s\npassword=%s\n" "$GH_USER" "$GH_TOKEN"; fi; fi; }; f' "$@"
+}
+compgen -e | grep '^GH_'
+type ghgit
+ghgit ls-remote origin
+ghgit push -u origin main
+```
+
+An empty repository may return no refs from `ls-remote`; check that it finishes without an error. Refresh GitHub to verify the three files and first commit. Keep the same terminal open. All remote operations in subsequent steps use `ghgit`; local operations still use ordinary `git`. Do not enable shell tracing (`set -x`) while handling tokens. Environment secrets may be accessible to other processes running as the same user; use a short-lived, repository-scoped token on your training account.
+
+### Option B — Interactive authentication (alternative)
+
+If you prefer entering credentials on each remote operation, define the same wrapper with interactive prompts instead of Option A:
+
+```bash
+unset GIT_ASKPASS SSH_ASKPASS
+export GIT_TERMINAL_PROMPT=1
+ghgit() {
+  git -c core.askPass= -c credential.helper= "$@"
 }
 ghgit push -u origin main
 ```
 
-Use `ghgit push` or `ghgit pull --ff-only` for subsequent commands in this terminal. Never enable shell tracing (`set -x`) while handling tokens. Clear the token and function at the end. GitHub CLI or Git Credential Manager is preferred for longer-term credential management.
+Enter your GitHub login and PAT (not your account password). Password input is invisible. Both options use the same `ghgit` commands throughout this lab. Choose only one option; Option B intentionally asks for credentials again when needed. GitHub CLI or Git Credential Manager is preferred for longer-term use.
 
 ## Step 5 — Change, compare and push a second version (5 min)
 
 ```bash
+cd ~/pias-mlops/git-github-practice && pwd && git status
 sed -i 's/algorithm: logistic/algorithm: forest/' params.yaml
 git diff
 git add params.yaml
 git commit -m "Change training algorithm to random forest"
 git log --oneline -2
-git -c core.askPass= -c credential.helper= push
+ghgit push
 ```
 
-If using the optional helper, replace the last line with `ghgit push`. Observe both commits in GitHub. This is the same parameter-versioning concept used in DVC, but no data or model artifacts are tracked here.
+Use `ghgit push`, not plain `git push`: only the wrapper supplies the session token in Option A. Observe both commits in GitHub. This is the same parameter-versioning concept used in DVC, but no data or model artifacts are tracked here.
 
 ## Step 6 — Pull a remote change (5 min)
 
 In GitHub, open README.md, choose Edit, add a line `Remote collaboration test`, and commit directly to main (your own practice repository only).
 
 ```bash
-git -c core.askPass= -c credential.helper= fetch origin
+cd ~/pias-mlops/git-github-practice && git status
+ghgit fetch origin
 git log --oneline HEAD..origin/main
-git -c core.askPass= -c credential.helper= pull --ff-only
+ghgit pull --ff-only
 cat README.md
 git status
 ```
 
-If using the optional helper, replace the fetch/pull commands with `ghgit fetch origin` and `ghgit pull --ff-only`. Expected: new README line appears locally; working tree clean. Fetch downloads remote history; pull also integrates it.
+Expected: new README line appears locally; working tree clean. Fetch downloads remote history; pull also integrates it.
 
 ## Additional lab A — Branch and pull request (10–15 min)
 
 ```bash
+cd ~/pias-mlops/git-github-practice && git status
 git switch -c feature/model-config
 printf '  n_estimators: 50\n' >> params.yaml
 git add params.yaml
 git commit -m "Add random forest parameter"
-git -c core.askPass= -c credential.helper= push -u origin feature/model-config
+ghgit push -u origin feature/model-config
 ```
 
 Open GitHub → Compare & pull request → base `main`, compare `feature/model-config` → Create pull request → Review Files changed → Merge pull request. Then:
 
 ```bash
 git switch main
-git -c core.askPass= -c credential.helper= pull --ff-only
+ghgit pull --ff-only
 cat params.yaml
 ```
 
-Use `ghgit` instead for authenticated commands if configured. Discuss why review is useful before changing a production ML configuration.
+Discuss why review is useful before changing a production ML configuration.
 
 ## Additional lab B — Clone and verify (5–10 min)
 
 ```bash
-cd ~
-git -c core.askPass= -c credential.helper= clone "$GIT_URL" git-github-verify
+cd ~/pias-mlops
+ghgit clone "$GIT_URL" git-github-verify
 cd git-github-verify
 git log --oneline
 cat params.yaml
@@ -183,7 +245,11 @@ Use a new destination name if it already exists. The clone demonstrates that a t
 
 | Symptom | Action |
 |---|---|
-| Git push appears to hang | Ctrl+C; unset GIT_ASKPASS and SSH_ASKPASS; retry Step 4 or optional helper. |
+| `fatal: not a git repository` | Run `pwd`, then `cd ~/pias-mlops/git-github-practice` and `git status`. If missing, locate existing repos with `find ~/pias-mlops ~/home -type d -name .git 2>/dev/null`; do not initialize again blindly. |
+| Username/token prompt repeats | Use `ghgit push`, not plain `git push`. Check `type ghgit` and `compgen -e` (names only). Option B intentionally prompts. |
+| `ghgit: command not found` | New shell or reboot: repeat Step 4 authentication setup. |
+| Placeholder in remote URL | Replace `YOUR_GITHUB_USERNAME` with actual login using Step 4; verify `git remote -v`. |
+| Git push appears to hang | Ctrl+C; unset GIT_ASKPASS and SSH_ASKPASS; retry Step 4, Option A. |
 | Repository not found / HTTP 404 | Verify owner, exact repo name, visibility and token permissions; use `git remote -v` then `git remote set-url origin "$GIT_URL"`. |
 | Authentication failed / 403 | Use GitHub PAT rather than account password; check expiration, selected repository, Contents write permission and organization approval. |
 | `remote origin already exists` | Use `git remote set-url origin "$GIT_URL"`. |
@@ -203,7 +269,7 @@ If a token was accidentally committed, revoke it immediately on GitHub and tell 
 ## Cleanup and knowledge check
 
 ```bash
-unset GH_TOKEN
+unset GH_TOKEN GH_USER GH_REPO GIT_URL
 unset -f ghgit 2>/dev/null || true
 ```
 
